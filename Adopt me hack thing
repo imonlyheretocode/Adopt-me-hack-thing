@@ -1,0 +1,72 @@
+-- Server: AdoptPetServer.lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+
+local adoptEvent = ReplicatedStorage:WaitForChild("AdoptPetEvent")
+local petsFolder = ReplicatedStorage:WaitForChild("Pets") -- folder containing pet models
+
+-- Helper: attach pet to player (follows HumanoidRootPart)
+local function attachPetToPlayer(petModel, player)
+    local character = player.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+
+    local hrp = character.HumanoidRootPart
+    -- Create an Attachment-based follow using a simple BodyPosition + BodyGyro (ServerControlled)
+    local primary = petModel.PrimaryPart or petModel:FindFirstChildWhichIsA("BasePart")
+    if not primary then return end
+
+    -- Position pet slightly behind the player
+    primary.CFrame = hrp.CFrame * CFrame.new(0, -1, 3)
+
+    -- Create a simple follow loop (server-side). For production, consider constraints or Pathfinding.
+    -- Store a Bindable (or attribute) to indicate owner for cleanup
+    petModel:SetAttribute("OwnerUserId", player.UserId)
+
+    -- Simple follow using a Heartbeat connection
+    local runService = game:GetService("RunService")
+    local conn
+    conn = runService.Heartbeat:Connect(function()
+        if not player.Parent or not player.Character or not petModel.Parent then
+            if conn then conn:Disconnect() end
+            return
+        end
+        local targetCFrame = hrp.CFrame * CFrame.new(2, -1.5, 3) -- offset to the side/behind
+        -- Smoothly move the pet toward the target
+        local current = primary.CFrame
+        local newCFrame = current:Lerp(targetCFrame, 0.15)
+        primary.CFrame = newCFrame
+    end)
+
+    -- Cleanup when player leaves or dies
+    player.CharacterRemoving:Connect(function()
+        if conn then conn:Disconnect() end
+    end)
+    player.AncestryChanged:Connect(function()
+        if not player:IsDescendantOf(game) and conn then conn:Disconnect() end
+    end)
+end
+
+-- When client requests a pet adoption
+adoptEvent.OnServerEvent:Connect(function(player, petName)
+    -- Basic validation
+    if typeof(petName) ~= "string" then return end
+    local template = petsFolder:FindFirstChild(petName)
+    if not template then
+        -- optional: send a failure message back with another RemoteEvent
+        return
+    end
+
+    -- Clone and give the pet to the player
+    local petClone = template:Clone()
+    petClone.Name = player.Name .. "_Pet_" .. petName
+
+    -- Ensure there's a PrimaryPart for movement
+    if not petClone.PrimaryPart then
+        local body = petClone:FindFirstChildWhichIsA("BasePart")
+        if body then petClone.PrimaryPart = body end
+    end
+
+    -- Parent to workspace and attach
+    petClone.Parent = workspace
+    attachPetToPlayer(petClone, player)
+end)
